@@ -1,0 +1,10 @@
+[project]
+name = "macro-research"
+version = "0.0.1"
+description = "A small, explicit toolkit for macro research: point-in-time data, lenses, pricing, simulation, scoring."
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

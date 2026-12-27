@@ -1,0 +1,7 @@
+# Downloaded data and run outputs stay local. Check a publisher's terms before committing any data.
+data/
+out/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
