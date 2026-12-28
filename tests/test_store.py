@@ -107,3 +107,23 @@ def test_a_refused_labor_statistics_request_is_an_error():
 
     with pytest.raises(RuntimeError, match="refused"):
         parse_bls_payload(json.dumps({"status": "REQUEST_NOT_PROCESSED", "message": ["daily limit reached"]}))
+
+
+def test_new_york_fed_reply_is_read_and_sorted():
+    from macro.store.fetchers import parse_nyfed_rates
+
+    text = '{"refRates": [{"effectiveDate": "2024-01-03", "percentRate": 5.31}, {"effectiveDate": "2024-01-02", "percentRate": 5.30}, {"effectiveDate": "2024-01-01"}]}'
+    assert parse_nyfed_rates(text) == [("2024-01-02", 5.30), ("2024-01-03", 5.31)]
+
+
+def test_census_county_file_sums_homes_over_building_sizes():
+    from macro.store.fetchers import parse_census_county_permits
+
+    text = (
+        "Survey,FIPS,FIPS,Region,Division,County,,1-unit,,,2-units,,,3-4 units,,,5+ units\n"
+        "Date,State,County,Code,Code,Name,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value\n"
+        "\n"
+        "2024,99,001,1,1,Made-up County,10,10,1000,2,4,500,1,3,300,1,20,2000\n"
+    )
+    assert parse_census_county_permits(text, "99001") == 37.0
+    assert parse_census_county_permits(text, "99002") is None

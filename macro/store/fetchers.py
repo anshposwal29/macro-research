@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import ssl
+import urllib.error
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -229,9 +230,97 @@ def fetch_bls(entry: dict, root: Path) -> list[Reading]:
     return sorted(_downloaded["bls"].get(entry["locator"], []))
 
 
+# ---------------------------------------------------------------- Federal Reserve Bank of New York
+
+NYFED_URL = "https://markets.newyorkfed.org/api/rates/{path}/search.json?startDate={start}&endDate={end}"
+NYFED_RECENT_DAYS = 90  # a later run rereads this many days, to catch a revised rate
+
+
+def parse_nyfed_rates(text: str) -> list[Reading]:
+    """Read the New York Fed's reply into daily readings.
+
+    text  The reply, as JSON text. Each entry has an effective date and a rate in percent.
+          An entry with no rate is skipped.
+    """
+    rows = []
+    for item in json.loads(text).get("refRates", []):
+        if item.get("percentRate") is not None:
+            rows.append((item["effectiveDate"], float(item["percentRate"])))
+    return sorted(rows)
+
+
+def fetch_nyfed_rate(entry: dict, root: Path) -> list[Reading]:
+    """Download a daily reference rate from the Federal Reserve Bank of New York.
+
+    entry  The registry row. Its locator is the rate's path on the New York Fed's
+           service: "secured/sofr" for the overnight financing rate, or "unsecured/effr"
+           for the effective federal funds rate.
+    root   The data folder, used to tell a first load from a later run.
+    """
+    today = date.today()
+    start = date(FIRST_YEAR, 1, 1) if _is_first_load(entry, root) else date.fromordinal(today.toordinal() - NYFED_RECENT_DAYS)
+    url = NYFED_URL.format(path=entry["locator"], start=start.isoformat(), end=today.isoformat())
+    return parse_nyfed_rates(_download(url))
+
+
+# ---------------------------------------------------------------- Census Bureau building permits
+
+CENSUS_COUNTY_PERMITS_URL = "https://www2.census.gov/econ/bps/County/co{year}a.txt"
+CENSUS_UNITS_COLUMNS = (7, 10, 13, 16)  # units in buildings of 1, 2, 3 to 4, and 5 or more homes
+
+
+def parse_census_county_permits(text: str, county_fips: str) -> float | None:
+    """Read one county's permitted homes for one year out of a Census annual file.
+
+    text         The file's text. After two header lines, each line is one county, with
+                 the state code in the second column and the county code in the third.
+    county_fips  The five-digit code: two digits for the state, three for the county.
+
+    Returns the homes permitted, summed over all building sizes, or None when the county
+    is not in the file.
+    """
+    state, county = county_fips[:2], county_fips[2:]
+    for line in csv.reader(io.StringIO(text)):
+        if len(line) > max(CENSUS_UNITS_COLUMNS) and line[1].strip() == state and line[2].strip() == county:
+            return float(sum(int(line[index]) for index in CENSUS_UNITS_COLUMNS))
+    return None
+
+
+def fetch_census_county_permits(entry: dict, root: Path) -> list[Reading]:
+    """Download yearly homes permitted in one county from the Census Bureau.
+
+    entry  The registry row. Its locator is the county's five-digit code, for example
+           "33009".
+    root   The data folder, used to tell a first load from a later run.
+
+    The Bureau publishes one file for each year, some months after the year ends. A file
+    that is not out yet is skipped for the two latest years only. A missing file for any
+    earlier year is an error, because that would leave a hole in the history.
+    """
+    this_year = date.today().year
+    years = range(FIRST_YEAR, this_year + 1) if _is_first_load(entry, root) else range(this_year - 2, this_year + 1)
+    rows: list[Reading] = []
+    for year in years:
+        key = f"census_county:{year}"
+        if key not in _downloaded:
+            try:
+                _downloaded[key] = _download(CENSUS_COUNTY_PERMITS_URL.format(year=year))
+            except urllib.error.HTTPError as error:
+                if error.code == 404 and year >= this_year - 1:
+                    _downloaded[key] = ""
+                else:
+                    raise
+        units = parse_census_county_permits(_downloaded[key], entry["locator"])
+        if units is not None:
+            rows.append((f"{year}-01-01", units))
+    return rows
+
+
 # The kinds a registry row may name. A new kind of source is one new function and one line here.
 FETCHERS = {
     "local_csv": fetch_local_csv,
     "treasury_par_yield": fetch_treasury_par_yield,
     "bls": fetch_bls,
+    "nyfed_rate": fetch_nyfed_rate,
+    "census_county_permits": fetch_census_county_permits,
 }
