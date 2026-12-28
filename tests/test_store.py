@@ -127,3 +127,23 @@ def test_census_county_file_sums_homes_over_building_sizes():
     )
     assert parse_census_county_permits(text, "99001") == 37.0
     assert parse_census_county_permits(text, "99002") is None
+
+
+def test_board_release_file_gives_the_named_series_only():
+    from macro.store.fetchers import parse_frb_series
+
+    xml = (
+        '<kf:Series CURRENCY="NA" SERIES_NAME="AAA.Q" ><frb:Obs OBS_STATUS="A" OBS_VALUE="1.5" TIME_PERIOD="2024-03-31" />'
+        '<frb:Obs OBS_STATUS="ND" OBS_VALUE="ND" TIME_PERIOD="2024-06-30" /></kf:Series>'
+        '<kf:Series SERIES_NAME="BBB.Q" ><frb:Obs OBS_STATUS="A" OBS_VALUE="9" TIME_PERIOD="2024-03-31" /></kf:Series>'
+    )
+    assert parse_frb_series(xml, "AAA.Q") == [("2024-03-31", 1.5)]
+    with pytest.raises(KeyError):
+        parse_frb_series(xml, "CCC.Q")
+
+
+def test_history_already_published_is_never_dated_in_the_future(tmp_path):
+    root = make_root(tmp_path, "2024-05-01,4.0\n")
+    update.run(root, today=date(2024, 5, 10))  # the usual lag would say May 31
+    assert str(reader.all_rows(root, "RATE").iloc[0]["released"].date()) == "2024-05-10"
+    assert list(reader.as_of(root, "RATE", "2024-05-10").values) == [4.0]

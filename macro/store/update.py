@@ -11,7 +11,8 @@ How a reading is dated
   so this script records what it can honestly know:
     basis "assumed"     The reading was already in the source the first time the series
                         was loaded. Its release date is taken as the period plus the
-                        registry's lag_days. This is an estimate and is labelled as one.
+                        registry's lag_days, and never later than the day of the load.
+                        This is an estimate and is labelled as one.
     basis "first_seen"  The reading appeared in a later run. Its release date is the day
                         of that run, which is the day this store first knew it.
   A changed value for a period already held is a revision. It is added as a new row.
@@ -88,7 +89,8 @@ def update_series(root: Path, entry: dict, today: date) -> tuple[str, int, str]:
         if period in known and abs(known[period] - value) < 1e-12:
             continue
         if first_load:
-            released = date.fromisoformat(period) + timedelta(days=entry["lag_days"])
+            # A reading the source already shows is public by today, whatever the usual lag says.
+            released = min(date.fromisoformat(period) + timedelta(days=entry["lag_days"]), today)
             rows.append({"period": period, "value": value, "released": released.isoformat(), "basis": "assumed"})
         else:
             rows.append({"period": period, "value": value, "released": today.isoformat(), "basis": "first_seen"})

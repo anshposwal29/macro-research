@@ -13,9 +13,11 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import ssl
 import urllib.error
 import urllib.request
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -316,6 +318,59 @@ def fetch_census_county_permits(entry: dict, root: Path) -> list[Reading]:
     return rows
 
 
+# ---------------------------------------------------------------- Federal Reserve Board releases
+
+FRB_URL = "https://www.federalreserve.gov/datadownload/Output.aspx?rel={release}&filetype=zip"
+
+
+def parse_frb_series(xml_text: str, series_name: str) -> list[Reading]:
+    """Read one series out of a Federal Reserve Board release file.
+
+    xml_text     The text of the release's data file. It holds every series in the
+                 release, each as a block of dated observations.
+    series_name  The Board's name for the series wanted, for example "SUBLPDRCSC_N.Q".
+
+    An observation with no usable number is skipped. Raises an error when the series is
+    not in the file, since that means the name is wrong or the Board has renamed it.
+    """
+    for attributes, body in re.findall(r"<kf:Series ([^>]*)>(.*?)</kf:Series>", xml_text, flags=re.S):
+        name = re.search(r'SERIES_NAME="([^"]*)"', attributes)
+        if not name or name.group(1) != series_name:
+            continue
+        rows = []
+        for observation in re.findall(r"<frb:Obs ([^>]*)/>", body):
+            value = re.search(r'OBS_VALUE="([^"]*)"', observation)
+            period = re.search(r'TIME_PERIOD="([^"]*)"', observation)
+            try:
+                rows.append((period.group(1)[:10], float(value.group(1))))
+            except (AttributeError, ValueError):
+                continue
+        return sorted(rows)
+    raise KeyError(f"The release file has no series named {series_name}")
+
+
+def fetch_frb_release(entry: dict, root: Path) -> list[Reading]:
+    """Download a series from one of the Federal Reserve Board's statistical releases.
+
+    entry  The registry row. Its locator is the release code and the series name joined
+           by a colon, for example "SLOOS:SUBLPDRCSC_N.Q". CHGDEL is the release on loan
+           charge-offs and delinquencies, and SLOOS is the bank lending survey.
+    root   Not used. Every fetcher takes it so they can all be called the same way.
+
+    The Board offers each release as one zipped file holding its whole history, so every
+    run reads the full series. The file is unzipped in memory and nothing in it is run.
+    """
+    release, series_name = entry["locator"].split(":", 1)
+    key = f"frb:{release}"
+    if key not in _downloaded:
+        request = urllib.request.Request(FRB_URL.format(release=release), headers={"User-Agent": CLIENT_NAME})
+        with urllib.request.urlopen(request, timeout=120, context=_secure_context()) as response:
+            archive = zipfile.ZipFile(io.BytesIO(response.read()))
+        data_name = next(name for name in archive.namelist() if name.endswith("_data.xml"))
+        _downloaded[key] = archive.read(data_name).decode("utf-8", errors="replace")
+    return parse_frb_series(_downloaded[key], series_name)
+
+
 # The kinds a registry row may name. A new kind of source is one new function and one line here.
 FETCHERS = {
     "local_csv": fetch_local_csv,
@@ -323,4 +378,5 @@ FETCHERS = {
     "bls": fetch_bls,
     "nyfed_rate": fetch_nyfed_rate,
     "census_county_permits": fetch_census_county_permits,
+    "frb_release": fetch_frb_release,
 }
