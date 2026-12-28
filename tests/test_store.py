@@ -1,0 +1,78 @@
+"""Tests for the store. Every number here is made up."""
+
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+
+from macro.store import health, reader, update
+from macro.store.registry import load_registry
+
+HEADER = "series_id,title,unit,kind,locator,cadence,lag_days,status,status_reason\n"
+
+
+def make_root(tmp_path: Path, source_rows: str, extra_registry: str = "") -> Path:
+    """Build a data folder with one hand-kept series called RATE."""
+    (tmp_path / "incoming").mkdir()
+    (tmp_path / "incoming" / "rate.csv").write_text("date,value\n" + source_rows)
+    (tmp_path / "registry.csv").write_text(
+        HEADER + "RATE,A made-up rate,%,local_csv,incoming/rate.csv,monthly,30,active,\n" + extra_registry
+    )
+    return tmp_path
+
+
+def test_second_run_adds_nothing(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n2024-02-01,4.1\n")
+    assert update.run(root, today=date(2024, 3, 15))[0]["result"] == "new"
+    before = (root / "series" / "RATE.csv").read_text()
+    assert update.run(root, today=date(2024, 3, 16))[0]["result"] == "nothing_new"
+    assert (root / "series" / "RATE.csv").read_text() == before
+
+
+def test_new_reading_is_dated_when_first_seen(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n")
+    update.run(root, today=date(2024, 2, 10))
+    (root / "incoming" / "rate.csv").write_text("date,value\n2024-01-01,4.0\n2024-02-01,4.1\n")
+    update.run(root, today=date(2024, 3, 12))
+    assert list(reader.as_of(root, "RATE", "2024-03-11").values) == [4.0]  # not known the day before
+    assert list(reader.as_of(root, "RATE", "2024-03-12").values) == [4.0, 4.1]
+
+
+def test_revision_is_added_and_the_old_value_stays_readable(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n")
+    update.run(root, today=date(2024, 2, 10))
+    (root / "incoming" / "rate.csv").write_text("date,value\n2024-01-01,4.3\n")
+    update.run(root, today=date(2024, 4, 1))
+    assert reader.as_of(root, "RATE", "2024-03-31").iloc[0] == 4.0
+    assert reader.as_of(root, "RATE", "2024-04-01").iloc[0] == 4.3
+    assert len(reader.all_rows(root, "RATE")) == 2  # nothing was overwritten
+
+
+def test_history_loaded_first_is_dated_by_the_lag_and_labelled(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n")
+    update.run(root, today=date(2024, 6, 1))
+    row = reader.all_rows(root, "RATE").iloc[0]
+    assert str(row["released"].date()) == "2024-01-31" and row["basis"] == "assumed"
+    assert reader.as_of(root, "RATE", "2024-01-30").empty  # no look-ahead inside the lag
+
+
+def test_a_broken_source_is_logged_and_does_not_stop_the_others(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n", "GONE,A missing file,%,local_csv,incoming/none.csv,monthly,30,active,\n")
+    results = {line["series_id"]: line["result"] for line in update.run(root, today=date(2024, 2, 10))}
+    assert results == {"RATE": "new", "GONE": "failed"}
+    states = {r["series_id"]: r["state"] for r in health.source_health(root, now=datetime(2024, 2, 11))}
+    assert states == {"RATE": "working", "GONE": "broken"}
+
+
+def test_a_source_with_nothing_new_for_long_is_overdue_not_broken(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n")
+    update.run(root, today=date(2024, 2, 10))
+    update.run(root, today=date(2024, 9, 1))
+    state = health.source_health(root, now=datetime(2024, 9, 2))[0]
+    assert state["state"] == "overdue" and state["failures_in_a_row"] == 0
+
+
+def test_retiring_needs_a_reason_and_is_never_automatic(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n", "OLD,Retired series,%,local_csv,incoming/rate.csv,monthly,30,retired,\n")
+    with pytest.raises(ValueError, match="status_reason"):
+        load_registry(root)
