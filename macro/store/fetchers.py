@@ -371,6 +371,49 @@ def fetch_frb_release(entry: dict, root: Path) -> list[Reading]:
     return parse_frb_series(_downloaded[key], series_name)
 
 
+# ---------------------------------------------------------------- Bureau of Economic Analysis
+
+BEA_MONTHLY_URL = "https://apps.bea.gov/national/Release/TXT/NipaDataM.txt"
+
+
+def parse_bea_monthly(text: str, series_code: str) -> list[Reading]:
+    """Read one series out of the Bureau of Economic Analysis monthly national accounts file.
+
+    text         The file's text. Each line is a series code, a period such as 2024M03,
+                 and a value in quotes that may contain commas.
+    series_code  The Bureau's code for the series wanted, for example "DPCCRG", the
+                 price index for consumer spending excluding food and energy. The match
+                 is on the whole code, so "DPCCRG" does not pick up "DPCCRGM".
+    """
+    rows = []
+    prefix = series_code + ","
+    for line in text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        _, period, value = next(csv.reader([line]))
+        year, month = period.split("M")
+        try:
+            rows.append((f"{year}-{int(month):02d}-01", float(value.replace(",", ""))))
+        except ValueError:
+            continue
+    return sorted(row for row in rows if int(row[0][:4]) >= FIRST_YEAR)
+
+
+def fetch_bea_monthly(entry: dict, root: Path) -> list[Reading]:
+    """Download a monthly national accounts series from the Bureau of Economic Analysis.
+
+    entry  The registry row. Its locator is the Bureau's series code.
+    root   Not used. Every fetcher takes it so they can all be called the same way.
+
+    The Bureau publishes all monthly series in one public file that needs no key. The
+    file is large, about 37 megabytes, so it is downloaded once in a run however many of
+    its series the registry lists.
+    """
+    if "bea_monthly" not in _downloaded:
+        _downloaded["bea_monthly"] = _download(BEA_MONTHLY_URL)
+    return parse_bea_monthly(_downloaded["bea_monthly"], entry["locator"])
+
+
 # The kinds a registry row may name. A new kind of source is one new function and one line here.
 FETCHERS = {
     "local_csv": fetch_local_csv,
@@ -379,4 +422,5 @@ FETCHERS = {
     "nyfed_rate": fetch_nyfed_rate,
     "census_county_permits": fetch_census_county_permits,
     "frb_release": fetch_frb_release,
+    "bea_monthly": fetch_bea_monthly,
 }

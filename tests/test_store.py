@@ -147,3 +147,10 @@ def test_history_already_published_is_never_dated_in_the_future(tmp_path):
     update.run(root, today=date(2024, 5, 10))  # the usual lag would say May 31
     assert str(reader.all_rows(root, "RATE").iloc[0]["released"].date()) == "2024-05-10"
     assert list(reader.as_of(root, "RATE", "2024-05-10").values) == [4.0]
+
+
+def test_economic_analysis_file_matches_the_whole_series_code():
+    from macro.store.fetchers import parse_bea_monthly
+
+    text = '%SeriesCode,Period,Value\nABC,2024M01,"1,234.5"\nABCM,2024M01,"0.3"\nABC,2024M02,"1,240.0"\nABC,1980M01,"9.0"\n'
+    assert parse_bea_monthly(text, "ABC") == [("2024-01-01", 1234.5), ("2024-02-01", 1240.0)]  # years before 1990 are left out
