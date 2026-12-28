@@ -5,6 +5,10 @@ description = "A small, explicit toolkit for macro research: point-in-time data,
 requires-python = ">=3.10"
 dependencies = ["numpy", "pandas"]
 
+[project.optional-dependencies]
+sql = ["duckdb"]  # only for macro.store.reader.sql
+dev = ["pytest"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

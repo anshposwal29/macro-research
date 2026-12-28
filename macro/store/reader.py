@@ -47,6 +47,8 @@ def sql(root: Path, query: str) -> pd.DataFrame:
            with columns series_id, period, value, released and basis.
 
     This needs the duckdb package. The rest of the store works without it.
+    Not yet run: duckdb was not installed where this was written. Run it once on a
+    machine that has duckdb before relying on it, then delete this note.
     """
     try:
         import duckdb
