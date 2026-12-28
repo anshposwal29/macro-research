@@ -22,10 +22,15 @@ def load_registry(root: Path, include_retired: bool = False) -> list[dict]:
       title          What the series is, in plain words.
       unit           The unit of the value, for example "%" or "index".
       kind           Which fetcher reads it. See fetchers.FETCHERS.
-      locator        What that fetcher needs to find it: an id, an address or a file path.
+      locator        What that fetcher needs to find it: the agency's own series id, a
+                     column name or a file path.
       cadence        How often it publishes: daily, weekly, monthly, quarterly or annual.
-      lag_days       The usual days between the end of a period and its release. It dates
-                     readings loaded from history, whose true release dates are not known.
+      lag_days       The usual days from a period's date to its release. A monthly period
+                     is dated at the first of its month, so a figure for January that
+                     comes out in mid February has a lag of about 45. It dates readings
+                     loaded from history, whose true release dates are not known. Set it
+                     too long sooner than too short: too short lets a backtest see a
+                     reading before it was public.
       status         "active" or "retired".
       status_reason  Why, with a date, when the status is "retired".
     """

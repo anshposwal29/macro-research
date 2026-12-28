@@ -76,3 +76,34 @@ def test_retiring_needs_a_reason_and_is_never_automatic(tmp_path):
     root = make_root(tmp_path, "2024-01-01,4.0\n", "OLD,Retired series,%,local_csv,incoming/rate.csv,monthly,30,retired,\n")
     with pytest.raises(ValueError, match="status_reason"):
         load_registry(root)
+
+
+def test_treasury_file_is_read_by_maturity_column():
+    from macro.store.fetchers import parse_treasury_csv
+
+    text = 'Date,"5 Yr","10 Yr"\n01/03/2024,3.90,4.00\n01/02/2024,3.95,\n'
+    assert parse_treasury_csv(text, "5 Yr") == [("2024-01-02", 3.95), ("2024-01-03", 3.90)]
+    assert parse_treasury_csv(text, "10 Yr") == [("2024-01-03", 4.00)]  # an empty cell is skipped
+
+
+def test_labor_statistics_reply_skips_annual_averages_and_missing_values():
+    import json
+
+    from macro.store.fetchers import parse_bls_payload
+
+    reply = {"status": "REQUEST_SUCCEEDED", "Results": {"series": [{"seriesID": "X1", "data": [
+        {"year": "2024", "period": "M13", "value": "9.9"},
+        {"year": "2024", "period": "M02", "value": "2.5"},
+        {"year": "2024", "period": "M01", "value": "-"},
+        {"year": "2023", "period": "Q04", "value": "7.0"},
+    ]}]}}
+    assert parse_bls_payload(json.dumps(reply)) == {"X1": [("2023-10-01", 7.0), ("2024-02-01", 2.5)]}
+
+
+def test_a_refused_labor_statistics_request_is_an_error():
+    import json
+
+    from macro.store.fetchers import parse_bls_payload
+
+    with pytest.raises(RuntimeError, match="refused"):
+        parse_bls_payload(json.dumps({"status": "REQUEST_NOT_PROCESSED", "message": ["daily limit reached"]}))

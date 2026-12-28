@@ -1,17 +1,72 @@
-"""One small function for each kind of source. Every fetcher returns the same shape."""
+"""One small function for each kind of source. Every fetcher returns the same shape.
+
+Each source here is the agency that publishes the data, so the readings may be stored
+and shared. Data taken from an aggregator's site is avoided, because aggregators often
+do not allow their content to be stored.
+
+A fetcher takes the series' registry row and the data folder, and returns a list of
+(period, value) pairs, with the period written as YYYY-MM-DD.
+"""
 
 from __future__ import annotations
 
 import csv
 import io
+import json
 import ssl
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 Reading = tuple[str, float]  # (period as YYYY-MM-DD, value)
 
+FIRST_YEAR = 1990  # history is loaded from this year on
+CLIENT_NAME = "macro-research-store"  # sent to each source so it can tell who is calling
 
-def _parse_two_column_csv(text: str) -> list[Reading]:
+# Downloads already made in this run, so two series from one file cost one download.
+_downloaded: dict[str, object] = {}
+
+
+def _secure_context() -> ssl.SSLContext:
+    """Return the settings for a verified secure connection.
+
+    Some Python installs on a Mac ship without root certificates, and every download
+    then fails. When the certifi package is present its certificates are used. The
+    connection is always verified. Verification is never switched off.
+    """
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+def _download(url: str, body: dict | None = None) -> str:
+    """Fetch one address and return its text.
+
+    url   The address to fetch.
+    body  None for a plain download. A dictionary is sent as JSON, which is how the
+          Bureau of Labor Statistics takes a request for several series at once.
+    """
+    headers = {"User-Agent": CLIENT_NAME}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(request, timeout=60, context=_secure_context()) as response:
+        return response.read().decode("utf-8")
+
+
+def _is_first_load(entry: dict, root: Path) -> bool:
+    """Say whether the store holds nothing yet for a series, so its whole history is needed."""
+    return not (Path(root) / "series" / f"{entry['series_id']}.csv").exists()
+
+
+# ---------------------------------------------------------------- a file on this machine
+
+
+def parse_two_column_csv(text: str) -> list[Reading]:
     """Read a CSV whose first column is a date and second column is a number.
 
     text  The CSV text, with a header line. A row whose value is not a number, which
@@ -30,47 +85,153 @@ def _parse_two_column_csv(text: str) -> list[Reading]:
     return rows
 
 
-def _secure_context() -> ssl.SSLContext:
-    """Return the settings for a verified secure connection.
-
-    Some Python installs on a Mac ship without root certificates, and every download
-    then fails. When the certifi package is present its certificates are used. The
-    connection is always verified. Verification is never switched off.
-    """
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        return ssl.create_default_context()
-
-
-def fetch_local_csv(locator: str, root: Path) -> list[Reading]:
+def fetch_local_csv(entry: dict, root: Path) -> list[Reading]:
     """Read a series from a file on this machine.
 
-    locator  The file path. A relative path is taken from the data folder.
-    root     The data folder.
+    entry  The registry row. Its locator is the file path, taken from the data folder
+           when it is not absolute.
+    root   The data folder.
 
     This kind is for series a person maintains by hand, and for tests.
     """
-    path = Path(locator)
+    path = Path(entry["locator"])
     path = path if path.is_absolute() else Path(root) / path
-    return _parse_two_column_csv(path.read_text())
+    return parse_two_column_csv(path.read_text())
 
 
-def fetch_fred_csv(locator: str, root: Path) -> list[Reading]:
-    """Download a series from FRED's public CSV address.
+# ---------------------------------------------------------------- U.S. Treasury yields
 
-    locator  The FRED series id, for example "GS10".
-    root     Not used. Every fetcher takes it so they can all be called the same way.
+TREASURY_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
+    "{year}/all?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv"
+)
 
-    This returns the latest revised history. It does not return past vintages, so a
-    revision shows up here only as a changed value, which update.py records with the
-    date it was first seen.
+
+def parse_treasury_csv(text: str, column: str) -> list[Reading]:
+    """Read one maturity out of a Treasury daily par yield file.
+
+    text    The file's text. Its first column is the date as MM/DD/YYYY, and each other
+            column is one maturity.
+    column  The maturity wanted, exactly as the file heads it, for example "10 Yr".
     """
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={locator}"
-    with urllib.request.urlopen(url, timeout=30, context=_secure_context()) as response:
-        return _parse_two_column_csv(response.read().decode("utf-8"))
+    rows = []
+    for line in csv.DictReader(io.StringIO(text)):
+        value = (line.get(column) or "").strip()
+        if not value:
+            continue
+        month, day, year = line["Date"].split("/")
+        try:
+            rows.append((f"{year}-{month}-{day}", float(value)))
+        except ValueError:
+            continue
+    return sorted(rows)
+
+
+def fetch_treasury_par_yield(entry: dict, root: Path) -> list[Reading]:
+    """Download a daily Treasury par yield from the Treasury's own site.
+
+    entry  The registry row. Its locator is the maturity column, for example "5 Yr".
+    root   The data folder, used to tell a first load from a later run.
+
+    The Treasury publishes one file for each year. A first load reads every year from
+    FIRST_YEAR. A later run reads this year and last year, which is enough to catch a
+    correction to a recent value.
+    """
+    this_year = date.today().year
+    years = range(FIRST_YEAR, this_year + 1) if _is_first_load(entry, root) else (this_year - 1, this_year)
+    rows: list[Reading] = []
+    for year in years:
+        key = f"treasury:{year}"
+        if key not in _downloaded:
+            _downloaded[key] = _download(TREASURY_URL.format(year=year))
+        rows += parse_treasury_csv(_downloaded[key], entry["locator"])
+    return rows
+
+
+# ---------------------------------------------------------------- Bureau of Labor Statistics
+
+BLS_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+BLS_YEARS_PER_REQUEST = 10  # the limit for requests made without a registration key
+BLS_SERIES_PER_REQUEST = 25  # the limit for requests made without a registration key
+
+
+def parse_bls_payload(text: str) -> dict[str, list[Reading]]:
+    """Read the Bureau's reply into readings for each series.
+
+    text  The reply, as JSON text. Monthly periods are coded M01 to M12. M13 is an
+          annual average and is skipped. Quarterly periods are coded Q01 to Q04 and are
+          dated at the first month of the quarter. A value of "-" means not available.
+    """
+    reply = json.loads(text)
+    if reply.get("status") != "REQUEST_SUCCEEDED":
+        raise RuntimeError(f"The Bureau of Labor Statistics refused the request: {reply.get('message')}")
+    result: dict[str, list[Reading]] = {}
+    for series in reply["Results"]["series"]:
+        rows = []
+        for item in series["data"]:
+            code = item["period"]
+            if code.startswith("M") and code != "M13":
+                month = int(code[1:])
+            elif code.startswith("Q") and code != "Q05":
+                month = 3 * int(code[1:]) - 2
+            else:
+                continue
+            try:
+                rows.append((f"{item['year']}-{month:02d}-01", float(item["value"])))
+            except ValueError:
+                continue
+        result[series["seriesID"]] = sorted(rows)
+    return result
+
+
+def _bls_request(series_ids: list[str], first_year: int, last_year: int) -> dict[str, list[Reading]]:
+    """Ask the Bureau for several series over a span of years, within its request limits.
+
+    series_ids  The Bureau's ids for the series wanted.
+    first_year  The first year wanted.
+    last_year   The last year wanted. The span is cut into pieces the Bureau accepts.
+    """
+    result: dict[str, list[Reading]] = {series_id: [] for series_id in series_ids}
+    for start in range(first_year, last_year + 1, BLS_YEARS_PER_REQUEST):
+        end = min(start + BLS_YEARS_PER_REQUEST - 1, last_year)
+        for index in range(0, len(series_ids), BLS_SERIES_PER_REQUEST):
+            batch = series_ids[index : index + BLS_SERIES_PER_REQUEST]
+            reply = _download(BLS_URL, {"seriesid": batch, "startyear": str(start), "endyear": str(end)})
+            for series_id, rows in parse_bls_payload(reply).items():
+                result[series_id] += rows
+    return result
+
+
+def fetch_bls(entry: dict, root: Path) -> list[Reading]:
+    """Download a series from the Bureau of Labor Statistics.
+
+    entry  The registry row. Its locator is the Bureau's series id.
+    root   The data folder. The registry there is read so that every Bureau series is
+           requested together, because the Bureau limits the number of requests in a day.
+
+    The first Bureau series asked for in a run triggers one batch for all of them: the
+    whole history for series the store does not hold yet, and the last ten years for
+    the rest. Later calls in the same run are answered from that batch.
+    """
+    if "bls" not in _downloaded:
+        from .registry import load_registry  # imported here because registry.py does not need fetchers
+
+        entries = [row for row in load_registry(root) if row["kind"] == "bls"]
+        this_year = date.today().year
+        new = [row["locator"] for row in entries if _is_first_load(row, root)]
+        held = [row["locator"] for row in entries if not _is_first_load(row, root)]
+        batch: dict[str, list[Reading]] = {}
+        if new:
+            batch.update(_bls_request(new, FIRST_YEAR, this_year))
+        if held:
+            batch.update(_bls_request(held, this_year - BLS_YEARS_PER_REQUEST + 1, this_year))
+        _downloaded["bls"] = batch
+    return sorted(_downloaded["bls"].get(entry["locator"], []))
 
 
 # The kinds a registry row may name. A new kind of source is one new function and one line here.
-FETCHERS = {"local_csv": fetch_local_csv, "fred_csv": fetch_fred_csv}
+FETCHERS = {
+    "local_csv": fetch_local_csv,
+    "treasury_par_yield": fetch_treasury_par_yield,
+    "bls": fetch_bls,
+}

@@ -75,7 +75,7 @@ def update_series(root: Path, entry: dict, today: date) -> tuple[str, int, str]:
     """
     path = Path(root) / "series" / f"{entry['series_id']}.csv"
     try:
-        readings = FETCHERS[entry["kind"]](entry["locator"], Path(root))
+        readings = FETCHERS[entry["kind"]](entry, Path(root))
     except Exception as error:  # any fetch problem means the source could not be read
         return "failed", 0, f"{type(error).__name__}: {error}"
     if not readings:
