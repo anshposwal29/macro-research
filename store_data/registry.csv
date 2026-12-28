@@ -1,0 +1,12 @@
+series_id,title,unit,kind,locator,cadence,lag_days,status,status_reason
+UST10,10-year Treasury par yield (U.S. Treasury),%,treasury_par_yield,10 Yr,daily,1,active,
+UST5,5-year Treasury par yield (U.S. Treasury),%,treasury_par_yield,5 Yr,daily,1,active,
+CPI_US,Consumer price index all items seasonally adjusted (Bureau of Labor Statistics),index,bls,CUSR0000SA0,monthly,45,active,
+PPI_CONST_MAT,Producer price index construction materials (Bureau of Labor Statistics),index,bls,WPUSI012011,monthly,45,active,
+PPI_CONST_INPUTS,Producer price index inputs to construction industries (Bureau of Labor Statistics),index,bls,WPUIP2300001,monthly,45,active,
+PPI_INS_CMP,Producer price index commercial multiple peril insurance (Bureau of Labor Statistics),index,bls,PCU5241265241265,monthly,45,active,
+PPI_INS_ALL,Producer price index direct property and casualty insurers (Bureau of Labor Statistics),index,bls,PCU524126524126,monthly,45,active,
+PCE_CORE,Price index for consumer spending excluding food and energy (Bureau of Economic Analysis),index,bea_monthly,DPCCRG,monthly,60,active,
+CRE_DELINQ,Delinquency rate on commercial real estate loans all banks (Federal Reserve Board),%,frb_release,CHGDEL:STFBQDSX%STFBAILSX_XEOP_XDO_MA.Q,quarterly,60,active,
+SLOOS_CRE_CONSTR,Net share of banks tightening construction and land loans (Federal Reserve Board),%,frb_release,SLOOS:SUBLPDRCSC_N.Q,quarterly,45,active,
+SLOOS_CI_LARGE,Net share of banks tightening business loans to large firms (Federal Reserve Board),%,frb_release,SLOOS:SUBLPDCILS_N.Q,quarterly,45,active,
