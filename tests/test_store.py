@@ -154,3 +154,25 @@ def test_economic_analysis_file_matches_the_whole_series_code():
 
     text = '%SeriesCode,Period,Value\nABC,2024M01,"1,234.5"\nABCM,2024M01,"0.3"\nABC,2024M02,"1,240.0"\nABC,1980M01,"9.0"\n'
     assert parse_bea_monthly(text, "ABC") == [("2024-01-01", 1234.5), ("2024-02-01", 1240.0)]  # years before 1990 are left out
+
+
+def test_fred_reply_is_read_into_memory_and_missing_days_are_dropped():
+    from macro.store.live import parse_fred_observations
+
+    text = '{"observations": [{"date": "2024-01-04", "value": "6.5"}, {"date": "2024-01-11", "value": "."}, {"date": "2024-01-18", "value": "6.6"}]}'
+    series = parse_fred_observations(text, "MADE_UP")
+    assert list(series.values) == [6.5, 6.6] and str(series.index[-1].date()) == "2024-01-18"
+
+
+def test_fred_live_fetch_needs_your_own_key(monkeypatch=None):
+    import os
+
+    from macro.store import live
+
+    saved = os.environ.pop(live.KEY_VARIABLE, None)
+    try:
+        with pytest.raises(RuntimeError, match="FRED_API_KEY"):
+            live.fetch_fred_live("MADE_UP")
+    finally:
+        if saved is not None:
+            os.environ[live.KEY_VARIABLE] = saved
