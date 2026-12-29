@@ -9,6 +9,9 @@ dependencies = ["numpy", "pandas"]
 sql = ["duckdb"]  # only for macro.store.reader.sql
 dev = ["pytest"]
 
+[tool.setuptools.packages.find]
+include = ["macro*"]  # store_data is data, not a package
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

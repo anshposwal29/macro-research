@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .
+      # The store uses only the Python standard library, so nothing is installed.
       - name: Fetch the series that are due
         run: python -m macro.store.update --root store_data --due
       - name: Report source health
