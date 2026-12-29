@@ -1,0 +1,36 @@
+# Adds new readings to store_data once a day and commits them.
+# Only series that are due are fetched. See macro/store/update.py for the rule.
+name: Update the store
+
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"  # 22:30 UTC on weekdays, after the U.S. agencies have published
+  workflow_dispatch: {}  # lets a person start a run by hand from the Actions tab
+
+permissions:
+  contents: write  # the run commits the new rows
+
+concurrency:
+  group: update-store
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Fetch the series that are due
+        run: python -m macro.store.update --root store_data --due
+      - name: Report source health
+        run: python -m macro.store.health --root store_data
+      - name: Commit new rows
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add store_data
+          git diff --cached --quiet || git commit -m "Store: scheduled update"
+          git push

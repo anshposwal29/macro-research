@@ -176,3 +176,23 @@ def test_fred_live_fetch_needs_your_own_key(monkeypatch=None):
     finally:
         if saved is not None:
             os.environ[live.KEY_VARIABLE] = saved
+
+
+def test_a_series_not_yet_expected_is_left_alone_until_the_weekly_recheck(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n2024-02-01,4.1\n")
+    update.run(root, today=date(2024, 3, 15), only_due=True)  # never loaded, so it is fetched
+    log_before = (root / "runs" / "run_log.csv").read_text()
+    # The next reading is expected on 2024-02-01 plus 31 plus 30 days, which is 2 April.
+    assert update.run(root, today=date(2024, 3, 16), only_due=True)[0]["result"] == "not_due"
+    assert (root / "runs" / "run_log.csv").read_text() == log_before
+    assert update.run(root, today=date(2024, 3, 22), only_due=True)[0]["result"] == "nothing_new"  # 7 days on
+    assert update.run(root, today=date(2024, 4, 2), only_due=True)[0]["result"] == "nothing_new"  # expected
+
+
+def test_a_series_whose_last_attempt_failed_is_always_due(tmp_path):
+    root = make_root(tmp_path, "2024-01-01,4.0\n")
+    update.run(root, today=date(2024, 1, 20), only_due=True)
+    (root / "incoming" / "rate.csv").rename(root / "incoming" / "moved.csv")
+    assert update.run(root, today=date(2024, 1, 27), only_due=True)[0]["result"] == "failed"
+    (root / "incoming" / "moved.csv").rename(root / "incoming" / "rate.csv")
+    assert update.run(root, today=date(2024, 1, 28), only_due=True)[0]["result"] == "nothing_new"
