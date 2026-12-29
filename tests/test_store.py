@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from macro.store import health, reader, update
+from macro.store import events, health, reader, update
 from macro.store.registry import load_registry
 
 HEADER = "series_id,title,unit,kind,locator,cadence,lag_days,status,status_reason\n"
@@ -196,3 +196,34 @@ def test_a_series_whose_last_attempt_failed_is_always_due(tmp_path):
     assert update.run(root, today=date(2024, 1, 27), only_due=True)[0]["result"] == "failed"
     (root / "incoming" / "moved.csv").rename(root / "incoming" / "rate.csv")
     assert update.run(root, today=date(2024, 1, 28), only_due=True)[0]["result"] == "nothing_new"
+
+
+EVENT_HEADER = ",".join(events.COLUMNS) + "\n"
+
+
+def test_events_known_on_a_date_leave_out_later_ones(tmp_path):
+    (tmp_path / "events.csv").write_text(
+        EVENT_HEADER
+        + "E1,2024-03-01,2024-06-01,Northside,retail,demand,anchor store announces closing,down,large,B,vacancy rises next year,made-up row\n"
+        + "E2,2024-05-10,,Northside,office,supply,permit filed for 3 buildings,up,medium,A,permits series rises,made-up row from 2024\n"
+    )
+    accepted, problems = events.load_events(tmp_path)
+    assert [e["event_id"] for e in accepted] == ["E1", "E2"] and problems == []
+    assert [e["event_id"] for e in events.events_as_of(tmp_path, date(2024, 4, 1))] == ["E1"]
+
+
+def test_an_event_row_with_a_money_figure_or_a_bad_field_is_refused_and_reported(tmp_path):
+    good = "E1,2024-03-01,,Northside,retail,demand,store closing,down,large,B,,made-up row\n"
+    (tmp_path / "events.csv").write_text(
+        EVENT_HEADER
+        + good
+        + "E2,2024-03-02,,Northside,retail,demand,lease signed,up,small,B,,rent of $22 a foot\n"
+        + "E3,2024-03-03,,Northside,retail,demand,lease signed,up,small,B,,about 1.2 million in work\n"
+        + "E4,03/04/2024,,Northside,retail,demand,lease signed,up,small,B,,made-up row\n"
+        + "E5,2024-03-05,,Northside,retail,demand,lease signed,sideways,small,B,,made-up row\n"
+        + good
+    )
+    accepted, problems = events.load_events(tmp_path)
+    assert [e["event_id"] for e in accepted] == ["E1"]
+    assert len(problems) == 5 and problems[0].startswith("Line 3") and "money figure" in problems[1]
+    assert "repeats" in problems[4]
