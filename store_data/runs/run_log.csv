@@ -18,3 +18,5 @@ run_at,series_id,result,rows_added,detail
 2026-12-31T02:52:35,UST5,new,1,
 2027-01-01T02:59:15,UST10,failed,0,HTTPError: HTTP Error 404: Not Found
 2027-01-01T02:59:15,UST5,failed,0,HTTPError: HTTP Error 404: Not Found
+2027-01-02T02:47:28,UST10,failed,0,HTTPError: HTTP Error 404: Not Found
+2027-01-02T02:47:28,UST5,failed,0,HTTPError: HTTP Error 404: Not Found
